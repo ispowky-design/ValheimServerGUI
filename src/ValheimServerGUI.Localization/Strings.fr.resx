@@ -31,9 +31,6 @@
   <data name="Common_Close" xml:space="preserve">
     <value>Fermer</value>
   </data>
-  <data name="Common_Save" xml:space="preserve">
-    <value>Enregistrer</value>
-  </data>
   <data name="Common_Continue" xml:space="preserve">
     <value>Continuer</value>
   </data>
@@ -1742,9 +1739,6 @@ Si tu choisis un préréglage puis modifies un réglage, le préréglage est dé
   <data name="BugReport_Title" xml:space="preserve">
     <value>Signaler un bug</value>
   </data>
-  <data name="BugReport_Intro" xml:space="preserve">
-    <value>Décris le problème. Un rapport avec les détails de l'appli et du système et les journaux récents est joint.</value>
-  </data>
   <data name="BugReport_Description_Label" xml:space="preserve">
     <value>Description</value>
   </data>
@@ -2428,5 +2422,61 @@ Veux-tu envoyer un rapport de plantage automatique au développeur ?</value>
   </data>
   <data name="Discord_PlayerLeft" xml:space="preserve">
     <value>➖ **{0}** a quitté **{1}**.</value>
+  </data>
+  <data name="Prompt_OpenSaveFolder_Title" xml:space="preserve">
+    <value>Impossible d'ouvrir le dossier</value>
+  </data>
+  <data name="Prompt_PreferencesDamaged_Title" xml:space="preserve">
+    <value>Réglages réinitialisés</value>
+  </data>
+  <data name="Prompt_PreferencesDamaged_Message" xml:space="preserve">
+    <value>Ton fichier de réglages était abîmé et n'a pas pu être chargé : ValheimServerGUI a donc démarré avec les réglages par défaut. Tes sauvegardes de monde ne sont pas touchées.
+
+Le fichier abîmé a été gardé ici, au cas où tes profils pourraient en être récupérés :
+{0}</value>
+  </data>
+  <data name="Prompt_PreferencesUnreadable_Title" xml:space="preserve">
+    <value>Réglages illisibles</value>
+  </data>
+  <data name="Prompt_PreferencesUnreadable_Message" xml:space="preserve">
+    <value>ValheimServerGUI n'a pas pu ouvrir ton fichier de réglages, donc tes profils ne sont pas affichés. Pour les protéger, rien de ce que tu modifies ne sera enregistré tant que le fichier ne pourra pas être relu.
+
+Ferme ValheimServerGUI, vérifie que ce fichier peut être ouvert, puis relance l'application :
+{0}
+
+{1}</value>
+  </data>
+  <data name="Prompt_PreferencesSaveFailed_Title" xml:space="preserve">
+    <value>Réglages non enregistrés</value>
+  </data>
+  <data name="Prompt_PreferencesSaveFailed_Message" xml:space="preserve">
+    <value>ValheimServerGUI n'a pas pu enregistrer tes réglages dans ce fichier :
+{0}
+
+{1}</value>
+  </data>
+  <data name="Prompt_SharedSaveFolder_Title" xml:space="preserve">
+    <value>Dossier de sauvegarde déjà utilisé</value>
+  </data>
+  <data name="Prompt_SharedSaveFolder_Start" xml:space="preserve">
+    <value>Démarrer quand même</value>
+  </data>
+  <data name="Prompt_SharedSaveFolder_Message" xml:space="preserve">
+    <value>« {0} » tourne avec le même dossier de sauvegarde mais d'autres rôles de joueurs. Valheim ne garde qu'un seul jeu de listes de joueurs par dossier de sauvegarde : démarrer ce serveur remplacera les listes qu'utilise « {0} ». Des joueurs bannis là-bas pourraient alors se connecter.
+
+Pour garder des listes séparées, donne à chaque profil son propre dossier de sauvegarde dans Dossiers…</value>
+  </data>
+  <data name="CrashReport_Title" xml:space="preserve">
+    <value>Erreur inattendue</value>
+  </data>
+  <data name="CrashReport_Submitting" xml:space="preserve">
+    <value>Envoi du rapport de plantage…</value>
+  </data>
+  <data name="CrashReport_Submitted" xml:space="preserve">
+    <value>Rapport de plantage reçu. Merci !</value>
+  </data>
+  <data name="CrashReport_Failed" xml:space="preserve">
+    <value>Échec de l'envoi du rapport de plantage.
+Contacte Runeberry Software pour plus d'aide.</value>
   </data>
 </root>

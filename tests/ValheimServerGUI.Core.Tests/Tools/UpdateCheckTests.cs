@@ -310,6 +310,7 @@ namespace ValheimServerGUI.Core.Tests.Tools
         {
             public bool CheckForUpdates { get; init; } = true;
             public event EventHandler<UserPreferences>? PreferencesSaved { add { } remove { } }
+            public event EventHandler<PreferencesProblem>? ProblemOccurred { add { } remove { } }
             public UserPreferences LoadPreferences() => new() { CheckForUpdates = CheckForUpdates };
             public void SavePreferences(UserPreferences preferences) { }
         }

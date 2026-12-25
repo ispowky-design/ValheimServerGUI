@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Newtonsoft.Json.Linq;
 using ValheimServerGUI.App.Converters;
 using ValheimServerGUI.App.ViewModels.Dialogs;
 using ValheimServerGUI.App.Views.Dialogs;
@@ -208,6 +209,10 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>Shows the OK/Cancel prompt listing the world settings a start would change (true = OK). Wired by the window.</summary>
     public Func<string, Task<bool>>? WorldSettingsChangePrompt { get; set; }
 
+    /// <summary>Asks whether to start although another running server shares the save folder with different roles
+    /// (true = start). Wired by the window.</summary>
+    public Func<string, Task<bool>>? SharedSaveFolderPrompt { get; set; }
+
     /// <summary>Shows the 3-way role-conflict prompt. Wired by the window; treated as UseServerProfile if unset.</summary>
     public Func<string, Task<RoleConflictChoice>>? ConflictPrompt { get; set; }
 
@@ -252,7 +257,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public string Title => CurrentProfile is null
         ? AppConstants.ProductName
-        : $"{AppConstants.ProductName} — {CurrentProfile.ProfileName}";
+        : $"{AppConstants.ProductName} - {CurrentProfile.ProfileName}";
 
     public ObservableCollection<string> Profiles { get; } = new();
 
@@ -270,7 +275,11 @@ public partial class MainWindowViewModel : ViewModelBase
     private ServerStatus _serverStatus;
 
     public bool CanStart => ServerStatus == ServerStatus.Stopped;
-    public bool CanStop => ServerStatus is ServerStatus.Starting or ServerStatus.Running || CrashRestartPending;
+    /// <summary>Also true while a restart is still shutting the server down (stopping then cancels the relaunch),
+    /// and while a crash restart is pending (stopping then cancels that start).</summary>
+    public bool CanStop => ServerStatus is ServerStatus.Starting or ServerStatus.Running
+        || (ServerStatus == ServerStatus.Stopping && _currentServer is { IsRestartPending: true })
+        || CrashRestartPending;
 
     /// <summary>
     /// The selected server crashed and the app starts it again shortly. Stop cancels that start; Start starts it now.
@@ -383,6 +392,10 @@ public partial class MainWindowViewModel : ViewModelBase
 
         _logger.Information("Stopping server for profile '{profile}'", CurrentProfile?.ProfileName);
         _currentServer?.Stop();
+
+        // Cancelling a restart leaves the status at Stopping, so nothing else re-raises this.
+        OnPropertyChanged(nameof(CanStop));
+        StopCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand(CanExecute = nameof(CanRestart))]
@@ -491,7 +504,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
-            ErrorReported?.Invoke(string.Format(Strings.Validation_OpenSaveFolderFailed, ex.Message));
+            _ = ShowMessageAsync(Strings.Prompt_OpenSaveFolder_Title, string.Format(Strings.Validation_OpenSaveFolderFailed, ex.Message));
         }
     }
 
@@ -585,7 +598,7 @@ public partial class MainWindowViewModel : ViewModelBase
     /// </summary>
     public async Task<bool> RequestSwitchProfileAsync(string name)
     {
-        if (name == CurrentProfile?.ProfileName) return true;
+        if (string.Equals(name, CurrentProfile?.ProfileName, StringComparison.OrdinalIgnoreCase)) return true;
         if (!await ResolveUnsavedChangesAsync()) return false;
 
         var prefs = _serverPrefs.LoadPreferences(name);
@@ -600,18 +613,37 @@ public partial class MainWindowViewModel : ViewModelBase
     // profile then proceeds; Discard proceeds; Cancel aborts (returns false). No prompt when clean.
     private async Task<bool> ResolveUnsavedChangesAsync()
     {
-        if (!Form.IsDirty || UnsavedChangesPrompt is null) return true;
+        if (!HasUnsavedChanges() || UnsavedChangesPrompt is null) return true;
 
         switch (await UnsavedChangesPrompt())
         {
             case UnsavedChangesChoice.Save:
                 _serverPrefs.SavePreferences(BuildPreferences());
-                return true;
+                return !HasUnsavedChanges(); // still there: the save failed, so moving on would lose them
             case UnsavedChangesChoice.Discard:
                 return true;
             default: // Cancel
                 return false;
         }
+    }
+
+    // The form was edited, and what it holds really differs from the saved profile. The comparison means every way of
+    // saving (the menu, save-on-start, a live role change) counts without having to report back to the form.
+    private bool HasUnsavedChanges()
+    {
+        if (!Form.IsDirty) return false;
+        if (CurrentProfile is null || _serverPrefs.LoadPreferences(CurrentProfile.ProfileName) is not { } saved) return true;
+
+        static JObject Comparable(ServerPreferences prefs)
+        {
+            var file = prefs.ToFile();
+            file.LastSaved = null;
+            return JObject.FromObject(file);
+        }
+
+        // Taken before the form is merged in, which writes to the loaded preferences.
+        var savedState = Comparable(saved);
+        return !JToken.DeepEquals(savedState, Comparable(BuildPreferences()));
     }
 
     /// <summary>
@@ -635,12 +667,10 @@ public partial class MainWindowViewModel : ViewModelBase
 
         Form.LoadFieldsFrom(profile);
 
-        // First-launch adoption: when no roles are configured at all (no overrides on this profile and no global
-        // defaults) silently import any existing list files (no modals, assume Continue, errors only logged) so
-        // upgrading users keep their setups. Once defaults exist this must not run: files generated before a
-        // default was added would pin that player to None. The silent path has no awaited steps, so this
-        // completes synchronously before the world refresh below.
-        if (profile.PlayerRoles.Count == 0 && LoadPlayerDefaults().Count == 0)
+        // First-launch adoption: silently import list files set up outside VSG (no modals, assume Continue, errors
+        // only logged) so upgrading users keep their setups. The silent path has no awaited steps, so this completes
+        // synchronously before the world refresh below.
+        if (ShouldAdoptListFiles(ResolveSaveDataFolder()))
         {
             _logger.Information("Profile '{profile}' has no player roles; attempting first-launch list import.", profile.ProfileName);
             _ = RunImportAsync(interactive: false);
@@ -780,6 +810,8 @@ public partial class MainWindowViewModel : ViewModelBase
         // Asked before the list-file safety step, which may move files: a Cancel here must leave nothing changed.
         if (!newWorld && !await ConfirmWorldSettingsChangesAsync(options, saveFolder, isManual)) return;
 
+        if (!await ConfirmSharedSaveFolderAsync(options, isManual)) return;
+
         if (!await ResolveListSafetyBeforeStartAsync(options, isManual)) return;
         options = BuildOptions();
 
@@ -803,6 +835,40 @@ public partial class MainWindowViewModel : ViewModelBase
         if (_userPrefs.LoadPreferences().SaveProfileOnStart)
             _serverPrefs.SavePreferences(BuildPreferences());
     }
+
+    /// <summary>
+    /// Valheim reads one set of player lists per save folder. Starting this server would replace the lists of another
+    /// server already running from the same folder, so when their roles differ a manual start asks first (false = the
+    /// user cancelled). Auto-start only logs it, like the other start-time conflicts.
+    /// </summary>
+    private async Task<bool> ConfirmSharedSaveFolderAsync(ValheimServerOptions options, bool isManual)
+    {
+        var folder = options.GetValidatedSaveDataFolder().FullName;
+        var entries = PlayerAccessListRules.EntriesFor(options.PlayerRoles, options.UsePermittedList);
+
+        foreach (var name in _serverPrefs.LoadPreferences().Select(p => p.ProfileName).ToList())
+        {
+            if (!_serverManager.TryGet(name, out var other) || ReferenceEquals(other, _currentServer)) continue;
+            if (other.IsAnyStatus(ServerStatus.Stopped) || !IsSameFolder(folder, other.Options.GetValidatedSaveDataFolder().FullName)) continue;
+            if (entries.SetEquals(PlayerAccessListRules.EntriesFor(other.Options.PlayerRoles, other.Options.UsePermittedList))) continue;
+
+            _logger.Warning("Starting '{profile}' replaces the player lists of running server '{other}': both use {folder}",
+                CurrentProfile?.ProfileName, name, folder);
+            if (!isManual || SharedSaveFolderPrompt is null) continue;
+
+            if (!await SharedSaveFolderPrompt(string.Format(Strings.Prompt_SharedSaveFolder_Message, name)))
+            {
+                _logger.Information("Server start cancelled at the shared save folder prompt.");
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsSameFolder(string a, string b) => string.Equals(
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     /// <summary>
     /// The server is launched to make the world's stored modifiers and keys match World Preferences. When that would
@@ -918,6 +984,12 @@ public partial class MainWindowViewModel : ViewModelBase
         => _userPrefs.LoadPreferences().PlayerDefaults;
 
     // ===== Player-list import / startup conflict detection =====
+
+    // The list files are taken over wholesale only while no roles are configured at all (neither here nor as global
+    // defaults) and VSG has never written them. Once it has, they hold what VSG generated, possibly for another profile
+    // or before the last role was removed, and importing that would bring removed roles back.
+    private bool ShouldAdoptListFiles(string? savedir)
+        => savedir is not null && Form.PlayerRoles.Count == 0 && LoadPlayerDefaults().Count == 0 && !_import.HasBaseline(savedir);
 
     // Reuses the save-folder resolution BuildOptions performs (profile SaveDataFolderPath ?? user default).
     // Returns null when no folder is configured/available yet.
@@ -1038,24 +1110,34 @@ public partial class MainWindowViewModel : ViewModelBase
         _logger.Information("Player-list import applied: {count} role change(s), usePermittedList={mode}.",
             plan.UpdateCount, plan.UsePermittedList);
 
+        // A silent import happens once: from the next start on, the files hold what VSG wrote. Left unsaved, the roles
+        // would be gone when the profile is next loaded.
+        if (!interactive && CurrentProfile is { } profile && _serverPrefs.LoadPreferences(profile.ProfileName) is { } saved)
+        {
+            Form.ApplyRolesTo(saved);
+            _serverPrefs.SavePreferences(saved);
+        }
+
         if (interactive) await ShowMessageAsync(Strings.Import_Title, string.Format(Strings.Import_Updated, plan.UpdateCount));
     }
 
     /// <summary>
     /// Reconciles the on-disk list files with the profile before Core writes them at start. Returns false to abort
     /// the start. Three steps: (1) back up a stray non-empty permittedlist.txt in open mode (abort if it can't be
-    /// moved); (2) adopt the files wholesale when no roles exist yet, else adopt what changed in them since VSG's
-    /// last write; (3) on a conflict (a changed entry that disagrees with the profile), let the user keep the
-    /// profile (Core backs the file up before overwriting it), keep the files' roles, or cancel. Non-interactive
-    /// (auto-start or an unwired prompt) keeps the profile.
+    /// moved); (2) adopt the files wholesale when no roles exist yet and VSG has never written them, else adopt what
+    /// changed in them since VSG's last write; (3) when a changed entry disagrees with the profile, or a profile
+    /// without any roles would clear the files, let the user keep the profile (Core backs the file up before
+    /// overwriting it), keep the files' roles, or cancel. Non-interactive (auto-start or an unwired prompt) keeps the
+    /// profile.
     /// </summary>
     private async Task<bool> ResolveListSafetyBeforeStartAsync(ValheimServerOptions options, bool isManual)
     {
         var dir = options.GetValidatedSaveDataFolder();
         var savedir = dir.FullName;
 
-        // (1) Open mode, but a non-empty permitted list on disk would silently gate everyone out — move it aside.
-        if (!options.UsePermittedList && _import.HasEntries(savedir, PlayerAccessList.Permitted))
+        // (1) Open mode, but a permitted list set up outside VSG would silently gate everyone out — move it aside.
+        // Entries VSG wrote itself need no move: the rewrite at start clears them.
+        if (!options.UsePermittedList && _import.HasUnmanagedEntries(savedir, PlayerAccessList.Permitted))
         {
             var permittedFile = dir.GetPermittedListFile();
             var backup = ValheimPathExtensions.BackupListFile(permittedFile);
@@ -1065,17 +1147,19 @@ public partial class MainWindowViewModel : ViewModelBase
                 await ShowMessageAsync(Strings.Import_PermittedFileError_Title, string.Format(Strings.Import_PermittedFileError_Message, permittedFile.FullName));
                 return false;
             }
+            _import.RecordListMovedAside(savedir, PlayerAccessList.Permitted);
             _logger.Warning("Open-mode start: backed up existing permitted list {src} to {dst}.", permittedFile.FullName, backup.FullName);
         }
 
-        // (2) No roles configured at all (no overrides, no global defaults) → adopt whatever the files say (silent).
+        // (2) No roles configured at all, and the files are not VSG's → adopt whatever they say (silent).
         var defaults = LoadPlayerDefaults();
-        if (Form.PlayerRoles.Count == 0 && defaults.Count == 0)
+        if (ShouldAdoptListFiles(savedir))
         {
             await RunImportAsync(interactive: false);
             return true;
         }
 
+        var hadNoRoles = Form.PlayerRoles.Count == 0 && defaults.Count == 0;
         ReconcileResult report;
         try
         {
@@ -1090,13 +1174,11 @@ public partial class MainWindowViewModel : ViewModelBase
         foreach (var line in report.LogLines) _logger.Information("{line}", line);
         if (report.Changed) Form.ApplyImport(report.Overrides, Form.UsePermittedList);
 
+        if (hadNoRoles && !await ConfirmClearingListsAsync(savedir, defaults, isManual)) return false;
+
         if (report.Conflicts.Count == 0) return true;
 
-        var choice = (isManual && ConflictPrompt is not null)
-            ? await ConflictPrompt(string.Format(Strings.Import_RoleConflict_Message, report.Conflicts.Count))
-            : RoleConflictChoice.UseServerProfile; // non-interactive / unwired: the profile wins
-
-        switch (choice)
+        switch (await ChooseRolesAsync(report.Conflicts.Count, isManual))
         {
             case RoleConflictChoice.Cancel:
                 _logger.Information("Server start cancelled at the role-conflict prompt.");
@@ -1114,6 +1196,38 @@ public partial class MainWindowViewModel : ViewModelBase
                 return true;
         }
     }
+
+    // A profile without any roles may have had its last one removed on purpose, or may be new, or replace one that was
+    // lost, while VSG's earlier entries are still in the files. Only the user can tell, and the files may be the only
+    // copy of those roles, so ask, and back them up if they are to go. False = the user cancelled.
+    private async Task<bool> ConfirmClearingListsAsync(
+        string savedir, IReadOnlyDictionary<string, PlayerDefaultEntry> defaults, bool isManual)
+    {
+        var inFiles = _import.BuildImport(savedir, Form.PlayerRoles, Form.UsePermittedList, defaults).Roles;
+        var dropped = inFiles.Keys.Count(key => !Form.PlayerRoles.ContainsKey(key));
+        if (dropped == 0) return true;
+
+        switch (await ChooseRolesAsync(dropped, isManual))
+        {
+            case RoleConflictChoice.Cancel:
+                _logger.Information("Server start cancelled at the role-conflict prompt.");
+                return false;
+
+            case RoleConflictChoice.UseRolesFromFile:
+                await RunImportAsync(interactive: false);
+                return true;
+
+            default:
+                _import.DisownEntries(savedir);
+                _logger.Warning("The profile has no player roles; {count} role(s) in the list files will be backed up and cleared.", dropped);
+                return true;
+        }
+    }
+
+    private async Task<RoleConflictChoice> ChooseRolesAsync(int playerCount, bool isManual)
+        => isManual && ConflictPrompt is not null
+            ? await ConflictPrompt(string.Format(Strings.Import_RoleConflict_Message, playerCount))
+            : RoleConflictChoice.UseServerProfile; // non-interactive / unwired: the profile wins
 
     /// <summary>The form merged onto the current profile's saved prefs (or new prefs if it has none).</summary>
     public ServerPreferences BuildPreferences()
@@ -1439,8 +1553,8 @@ public partial class MainWindowViewModel : ViewModelBase
     private void OnServerPreferencesSaved(object? sender, List<ServerPreferences> profiles)
         => RunOnUi(RefreshProfiles);
 
-    // Global player defaults changed (Manage Players Save): re-resolve every RUNNING server's roles from its saved
-    // profile + the new defaults and regenerate its list files — but only when the resolved assignments actually
+    // Global player defaults changed (Manage Players Save): re-resolve every RUNNING server's roles from its own
+    // roles + the new defaults and regenerate its list files — but only when the resolved assignments actually
     // differ from what it runs with, so unrelated user-preference saves (e.g. LastActiveProfile) are no-ops and
     // a second window reacting to the same save finds nothing left to do.
     // Changes made to a running server's list files during play win (they are newer than the profile), so the
@@ -1464,18 +1578,20 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private void ApplyDefaultsToRunningServers(UserPreferences userPrefs)
     {
-        foreach (var profile in _serverPrefs.LoadPreferences())
+        foreach (var profile in _serverPrefs.LoadPreferences().ToList())
         {
             if (!_serverManager.TryGet(profile.ProfileName, out var server)) continue;
             if (server.Status == ServerStatus.Stopped) continue;
 
-            var assignments = PlayerRoleResolver.BuildAssignments(profile.PlayerRoles, userPrefs.PlayerDefaults);
+            // The roles it is running with, not the saved profile's: the server may have been started with unsaved ones.
+            var overrides = server.Options.RoleOverrides;
+            var assignments = PlayerRoleResolver.BuildAssignments(overrides, userPrefs.PlayerDefaults);
             if (assignments.SequenceEqual(server.Options.PlayerRoles)) continue;
 
             try
             {
                 server.ApplyPlayerRoles(
-                    new Dictionary<string, PlayerRoleEntry>(profile.PlayerRoles),
+                    new Dictionary<string, PlayerRoleEntry>(overrides),
                     new Dictionary<string, PlayerDefaultEntry>(userPrefs.PlayerDefaults),
                     server.Options.UsePermittedList);
             }
