@@ -62,6 +62,7 @@
             <SolidColorBrush x:Key="StatusRunningBrush" Color="#5CC97A" />
             <SolidColorBrush x:Key="StatusBusyBrush" Color="#E8B339" />
             <SolidColorBrush x:Key="StatusWarningBrush" Color="#E8913A" />
+            <SolidColorBrush x:Key="StatusErrorBrush" Color="#E5534B" />
             <SolidColorBrush x:Key="StatusStoppedBrush" Color="#8A8F98" />
             <SolidColorBrush x:Key="ChartCpuBrush" Color="#4FA3E0" />
             <SolidColorBrush x:Key="ChartMemoryBrush" Color="#B48EE0" />
@@ -105,6 +106,7 @@
             <SolidColorBrush x:Key="StatusRunningBrush" Color="#2E8B3A" />
             <SolidColorBrush x:Key="StatusBusyBrush" Color="#B7791F" />
             <SolidColorBrush x:Key="StatusWarningBrush" Color="#C0661B" />
+            <SolidColorBrush x:Key="StatusErrorBrush" Color="#C42B1C" />
             <SolidColorBrush x:Key="StatusStoppedBrush" Color="#7A7F88" />
             <SolidColorBrush x:Key="ChartCpuBrush" Color="#1F78C1" />
             <SolidColorBrush x:Key="ChartMemoryBrush" Color="#7B4FC0" />
@@ -159,6 +161,7 @@
             <SolidColorBrush x:Key="StatusRunningBrush" Color="#6CCB7E" />
             <SolidColorBrush x:Key="StatusBusyBrush" Color="#E2A93B" />
             <SolidColorBrush x:Key="StatusWarningBrush" Color="#E8873A" />
+            <SolidColorBrush x:Key="StatusErrorBrush" Color="#E5574B" />
             <SolidColorBrush x:Key="StatusStoppedBrush" Color="#7D8896" />
             <SolidColorBrush x:Key="ChartCpuBrush" Color="#E2A93B" />
             <SolidColorBrush x:Key="ChartMemoryBrush" Color="#6FB7D6" />

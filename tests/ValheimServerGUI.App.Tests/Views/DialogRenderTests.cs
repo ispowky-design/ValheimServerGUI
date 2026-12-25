@@ -203,5 +203,5 @@ public class DialogRenderTests
 
     [AvaloniaFact]
     public void BugReportWindow_realizes()
-        => Realize(new BugReportWindow(new BugReportViewModel(new FakeRuneberryApiClient())));
+        => Realize(new BugReportWindow(new BugReportViewModel(new FakeRuneberryApiClient(), Core.GetRequiredService<ValheimServerGUI.Tools.Logging.IApplicationLogger>())));
 }

@@ -42,7 +42,7 @@
                                     <PathIcon Width="18" Height="18" Data="{StaticResource Glyph.StepWarning}"
                                               Foreground="{DynamicResource StatusWarningBrush}" IsVisible="{Binding IsWarning}" />
                                     <PathIcon Width="18" Height="18" Data="{StaticResource Glyph.StepWarning}"
-                                              Foreground="{DynamicResource SystemFillColorCriticalBrush}" IsVisible="{Binding IsProblem}" />
+                                              Foreground="{DynamicResource StatusErrorBrush}" IsVisible="{Binding IsProblem}" />
                                     <PathIcon Width="18" Height="18" Data="{StaticResource Glyph.StepSkipped}"
                                               Foreground="{DynamicResource StatusStoppedBrush}" IsVisible="{Binding IsSkipped}" />
                                 </Panel>

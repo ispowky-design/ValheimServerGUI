@@ -69,6 +69,8 @@ public partial class MainWindow : Window
             MessageBox.ConfirmAsync(this, Strings.Import_Title, body, Strings.Common_Continue, Strings.Common_Cancel);
         viewModel.WorldSettingsChangePrompt = body =>
             MessageBox.ConfirmAsync(this, Strings.Prompt_WorldSettingsChange_Title, body, Strings.Common_OK, Strings.Common_Cancel);
+        viewModel.SharedSaveFolderPrompt = body =>
+            MessageBox.ConfirmAsync(this, Strings.Prompt_SharedSaveFolder_Title, body, Strings.Prompt_SharedSaveFolder_Start, Strings.Common_Cancel);
         viewModel.ConflictPrompt = body => MessageBox.ChooseAsync<RoleConflictChoice>(
             this, Strings.Import_RoleConflict_Title, body,
             new MessageBoxButton(Strings.Prompt_RoleConflict_UseServerProfile, RoleConflictChoice.UseServerProfile, isDefault: true),
@@ -140,7 +142,7 @@ public partial class MainWindow : Window
                 await ShowDirectoriesAsync(ViewModel.CurrentProfile?.ProfileName);
                 break;
             case MenuAction.BugReport:
-                await new BugReportWindow(new BugReportViewModel(Svc<IRuneberryApiClient>())).ShowDialog(this);
+                await new BugReportWindow(new BugReportViewModel(Svc<IRuneberryApiClient>(), Svc<IApplicationLogger>())).ShowDialog(this);
                 break;
             case MenuAction.About:
                 await new AboutWindow(new AboutViewModel(Svc<IShellLauncher>())).ShowDialog(this);
@@ -262,6 +264,9 @@ public partial class MainWindow : Window
     private async Task CheckServerExePathAsync()
     {
         if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime) return;
+
+        // Settings that could not be loaded explain a missing path, so that notice comes first, not underneath.
+        await App.Instance.StartupNoticesClosed;
         if (ViewModel?.GetMissingServerExeError() is not { } error) return;
 
         var body = string.Format(Strings.Prompt_ServerExeNotFound_Message, error);

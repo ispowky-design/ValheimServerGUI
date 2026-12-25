@@ -295,15 +295,21 @@ namespace ValheimServerGUI.Core.Tests.Game
             }
         }
 
-        // The run-command log line shows the variables as typed, ahead of the command, and still masks the password.
+        // The run-command log line names the variables ahead of the command, but never shows a value the user typed: logs go into bug reports.
         [Fact]
-        public void Start_LogsTheRunCommand_WithEnvironmentVariablesFirst()
+        public void Start_LogsTheRunCommand_WithoutTheUsersValues()
         {
-            _server.Start(Options(o => o.EnvironmentVariables = @"  MY_FLAG=1 MY_PATH=""/opt/my dir""  "));
+            _server.Start(Options(o =>
+            {
+                o.EnvironmentVariables = @"  MY_FLAG=secret1 MY_PATH=""/secret2 dir""  ";
+                o.AdditionalArgs = @" -nolog -token secret3 -key=secret4 -motd ""secret5 -secret6"" -k=""secret7 x"" ""secret8 ";
+            }));
 
             var line = Assert.Single(_appLogger.Messages, m => m.StartsWith("Server run command:"));
             // The test logger renders string properties quoted; the app's sink renders them as-is.
-            Assert.StartsWith(@"Server run command: MY_FLAG=1 MY_PATH=""/opt/my dir"" """, line);
+            Assert.StartsWith(@"Server run command: MY_FLAG=***** MY_PATH=***** """, line);
+            Assert.Contains(" -nolog -token ***** -key=***** -motd ***** -k=***** *****", line);
+            Assert.DoesNotContain("secret", line);
             Assert.Contains(_exe, line);
             Assert.DoesNotContain("hunter2", line);
         }
@@ -1120,6 +1126,111 @@ namespace ValheimServerGUI.Core.Tests.Game
             _server.Start(Options());
 
             Assert.DoesNotContain("-resetmodifiers", _processProvider.LastProcess!.StartInfo.Arguments);
+        }
+
+
+        [Fact]
+        public void FailedLaunch_Throws_AndCanBeRetried()
+        {
+            _processProvider.StartError = new InvalidOperationException("Permission denied");
+            Assert.Throws<InvalidOperationException>(() => _server.Start(Options()));
+            Assert.Equal(ServerStatus.Stopped, _server.Status);
+            Assert.True(_server.CanStart);
+
+            _processProvider.StartError = null;
+            _server.Start(Options());
+
+            Assert.Equal(ServerStatus.Starting, _server.Status);
+        }
+
+        [Fact]
+        public void ProcessThatExitsDuringLaunch_EndsStopped()
+        {
+            _processProvider.ExitDuringStart = true;
+
+            _server.Start(Options());
+
+            Assert.Equal(ServerStatus.Stopped, _server.Status);
+            Assert.True(_server.CanStart);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void StopOrDisposeDuringRestart_CancelsTheRelaunch(bool alreadyExited)
+        {
+            _server.Start(Options());
+            FeedLog("Game server connected");
+            var original = _processProvider.LastProcess;
+            _server.Restart();
+            Assert.True(_server.IsRestartPending);
+
+            if (alreadyExited) _processProvider.SimulateExit();
+            _server.Dispose();
+            if (!alreadyExited) _processProvider.SimulateExit();
+
+            Assert.False(_server.IsRestartPending);
+            Thread.Sleep(1000); // twice the relaunch delay: long enough for a relaunch that was not cancelled
+            Assert.Equal(ServerStatus.Stopped, _server.Status);
+            Assert.Same(original, _processProvider.LastProcess);
+        }
+
+        // Expected text follows the rules both platforms split a command line by: \" is a literal quote, and a run of
+        // backslashes counts double only when it ends at a quote.
+        [Theory]
+        [InlineData("Bob's 5\" server", "\"Bob's 5\\\" server\"")]
+        [InlineData("ends with \\", "\"ends with \\\\\"")]
+        [InlineData("slash quote \\\"", "\"slash quote \\\\\\\"\"")]
+        [InlineData("C:\\plain path", "\"C:\\plain path\"")]
+        public void NameAndPassword_AreEscapedForTheCommandLine_AndNeverLogged(string value, string quoted)
+        {
+            _server.Start(Options(o => { o.Name = value; o.Password = value; }));
+
+            var args = _processProvider.LastProcess!.StartInfo.Arguments;
+            Assert.Contains($"-name {quoted} -port", args);
+            Assert.Contains($"-password {quoted}", args);
+            var logged = Assert.Single(_appLogger.Messages, m => m.Contains("Server run command"));
+            var afterPassword = logged[logged.IndexOf("-password", StringComparison.Ordinal)..];
+            Assert.Contains("*****", afterPassword);
+            var word = System.Text.RegularExpressions.Regex.Match(value, "[A-Za-z]{3,}").Value;
+            Assert.DoesNotContain(word, afterPassword);
+        }
+
+        [Fact]
+        public void SessionState_IsKeptOnTheServer()
+        {
+            _server.Start(Options());
+            FeedLog("Game server connected");
+            FeedLog("World saved ( 12.5ms )");
+            FeedLog("Session \"Srv\" with join code 123456 and IP 1.2.3.4:2456 is active with 0 player(s)");
+            Assert.Equal(12.5m, Assert.Single(_server.RecentWorldSaves).DurationMs);
+            Assert.Equal("123456", _server.InviteCode);
+
+            _processProvider.SimulateExit();
+            Assert.Null(_server.InviteCode);
+        }
+        // The process ends by itself, on another thread, at the moment the user presses Stop or Restart.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ExitWhileStoppingBegins_EndsStopped(bool restart)
+        {
+            _server.Start(Options());
+            FeedLog("Game server connected");
+            Thread? exit = null;
+            _appLogger.LogReceived += message =>
+            {
+                if (exit is not null || !(message.Contains("Stopping server") || message.Contains("Restarting server"))) return;
+                exit = new Thread(_processProvider.SimulateExit);
+                exit.Start();
+                exit.Join(200); // long enough for an exit that is not held back
+            };
+
+            if (restart) _server.Restart();
+            else _server.Stop();
+
+            Assert.True(exit!.Join(5000));
+            Assert.Equal(ServerStatus.Stopped, _server.Status);
         }
     }
 }

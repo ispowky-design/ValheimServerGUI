@@ -55,7 +55,6 @@ public partial class PlayersViewModel : ViewModelBase
         _repo.EntityUpdated += OnEntityUpdated;
         _repo.PlayerStatusChanged += OnEntityUpdated;
         _repo.EntityRemoved += OnEntityRemoved;
-        _repo.DataUpdated += OnDataReloaded;
         _repo.DataReady += OnDataReloaded;
 
         // Roles live on the profile form: re-render when they change or the permitted-list mode flips.
@@ -253,6 +252,8 @@ public partial class PlayersViewModel : ViewModelBase
         }
     });
 
+    // Only for a whole new data set. Changes to single players arrive as entity events, which keep the rows, and with
+    // them the user's selection.
     private void OnDataReloaded(object? sender, EventArgs e) => RunOnUi(ReloadAll);
 
     private void Upsert(PlayerInfo player)
@@ -262,7 +263,10 @@ public partial class PlayersViewModel : ViewModelBase
             row.Update(player);
             ApplyRole(row);
             if (ReferenceEquals(SelectedPlayer, row))
+            {
                 OnPropertyChanged(nameof(CanRemove)); // offline-ness may have changed
+                RemoveCommand.NotifyCanExecuteChanged();
+            }
         }
         else
         {
@@ -319,7 +323,6 @@ public partial class PlayersViewModel : ViewModelBase
         _repo.EntityUpdated -= OnEntityUpdated;
         _repo.PlayerStatusChanged -= OnEntityUpdated;
         _repo.EntityRemoved -= OnEntityRemoved;
-        _repo.DataUpdated -= OnDataReloaded;
         _repo.DataReady -= OnDataReloaded;
         _form.RoleStateChanged -= OnFormRolesChanged;
         _form.PropertyChanged -= OnFormPropertyChanged;

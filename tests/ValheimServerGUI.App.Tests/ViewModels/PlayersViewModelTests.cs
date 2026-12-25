@@ -474,4 +474,42 @@ public class PlayersViewModelTests
 
     private static PlayerRowViewModel RowFor(PlayersViewModel vm, string key)
         => vm.Players.First(r => r.Key == key);
+
+
+    [AvaloniaFact]
+    public void Another_players_update_keeps_the_selection()
+    {
+        var repo = new FakePlayerDataRepository();
+        repo.Upsert(new PlayerInfo { Platform = "Steam", PlayerId = "1", PlayerName = "A" });
+        var vm = new PlayersViewModel(repo, new ServerFormViewModel(), new FakeUserPreferencesProvider());
+        var selected = vm.Players[0];
+        vm.SelectedPlayer = selected;
+
+        repo.Upsert(new PlayerInfo { Platform = "Steam", PlayerId = "2", PlayerName = "B" });
+
+        Assert.Equal(2, vm.Players.Count);
+        Assert.Same(selected, vm.Players[0]);
+        Assert.Same(selected, vm.SelectedPlayer);
+    }
+    [AvaloniaTheory]
+    [InlineData(PlayerStatus.Online, PlayerStatus.Offline)]
+    [InlineData(PlayerStatus.Offline, PlayerStatus.Online)]
+    public void The_remove_button_follows_the_selected_players_status(PlayerStatus from, PlayerStatus to)
+    {
+        var repo = new FakePlayerDataRepository();
+        var player = new PlayerInfo { Platform = "Steam", PlayerId = "1", PlayerName = "A", PlayerStatus = from };
+        repo.Upsert(player);
+        var vm = NewVm(repo);
+        vm.SelectedPlayer = vm.Players[0];
+        var button = new Avalonia.Controls.Button { Command = vm.RemoveCommand };
+        var window = new Avalonia.Controls.Window { Content = button };
+        window.Show();
+        Assert.Equal(from == PlayerStatus.Offline, button.IsEffectivelyEnabled);
+
+        player.PlayerStatus = to;
+        repo.Upsert(player);
+
+        Assert.Equal(to == PlayerStatus.Offline, button.IsEffectivelyEnabled);
+        window.Close();
+    }
 }
